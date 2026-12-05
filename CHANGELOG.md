@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0 — French code-switching, host-vocabulary protection, initialisms
+
+### Added
+
+- **French code-switch lexicon** (`codeswitch_fr.tsv.gz`, 177k entries): espeak-fr IPA for
+  French words and phrases, built from AfriSpeech/africa-nouns `all_fr` (frequency-gated)
+  union wordfreq French (zipf >= 3.0), plus unaccented aliases and number words. Entries
+  shorter than 4 characters are dropped (they are the look-alike hijack risk: Twi `ase`,
+  `bu` vs French *-ase*, *bu*).
+- **Host-vocabulary protection** (`host_vocab.tsv.gz`, 91 languages): a word the host
+  language itself uses (seen >= 2x in its AfriSpeech TTS transcripts) is always read with
+  the host G2P, never with a lexicon entry — Twi `bu`/`ase`/`ne` stay Twi even though
+  French has the same spellings.
+- **Initialism spelling** (`spell_initialism`, `ALPHABET_IPA`): `USA` / `U.S.A` / `U.S.A.`
+  -> ju-ɛs-ej, `U.K` / `U.K.` -> ju-kej, `FAQ`, `CEO`, `BBC`, ... as one continuous IPA
+  chunk. Digit-prefixed time abbreviations (`6am`, `9 p.m.`, `2 AM`) spell their letters
+  too: `6am` -> `6ejɛm`, `9 p.m.` -> `9piɛm`.
+- `load_merged_lexicons(host_lang)`: English + French lexicons merged with host-region
+  tie-breaking (`FRANCOPHONE_LANGS`).
+- `convert_codeswitch(..., max_phrase=5)`: phrase matching raised from 3 to 5 words to
+  match the shipped lexicon's phrase length.
+
+### Changed
+
+- `G2P.convert(codeswitch=True)` now loads both lexicons with host-vocabulary protection
+  by default. `load_codeswitch_dict()` gains a `lang` parameter.
+
+# Changelog
+
 ## 0.3.5 (2026-11-07)
 
 Package metadata: the author is AfriSpeech (africa-g2p is an AfriSpeech project). No code changes.

@@ -300,6 +300,8 @@ struct afrig2p {
   cpslist pair_a, pair_b;     /* ordered, each a single code point */
   map english;
   int has_english;
+  map host_vocab;
+  int has_host_vocab;
 };
 
 const char *afrig2p_version(void) { return AFRIG2P_VERSION_STR; }
@@ -313,7 +315,7 @@ void afrig2p_destroy(afrig2p *g) {
                  &g->universal_reverse, &g->fallback_spell, &g->fallback_drop,
                  &g->fallback_ipa, &g->spacing_tone, &g->confusables,
                  &g->accents, &g->ascii_punct, &g->apostrophes, &g->vowels,
-                 &g->vowel_alts, &g->aspiration, &g->english};
+                 &g->vowel_alts, &g->aspiration, &g->english, &g->host_vocab};
   for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); i++) map_free(maps[i]);
   list_free(&g->lig_from);
   list_free(&g->lig_to);
@@ -558,6 +560,91 @@ int afrig2p_set_english_words(afrig2p *g, const char *data, size_t len) {
   }
   g->has_english = 1;
   return 0;
+}
+
+/* Host-vocabulary word list ("word\n..."): membership only, values ignored. */
+int afrig2p_set_host_vocab(afrig2p *g, const char *data, size_t len) {
+  map_free(&g->host_vocab);
+  g->has_host_vocab = 0;
+  if (!data) return 0;
+  size_t pos = 0;
+  while (pos < len) {
+    size_t end = pos;
+    while (end < len && data[end] != '\n' && data[end] != '\r') end++;
+    cps w = {0};
+    if (utf8_decode(data + pos, end - pos, &w) == 0) {
+      size_t a = 0, b = w.n;
+      while (a < b && is_py_space(w.v[a])) a++;
+      while (b > a && is_py_space(w.v[b - 1])) b--;
+      if (b - a >= 1) {
+        cps lw = lower_of(w.v + a, b - a);
+        map_put(&g->host_vocab, lw.v, lw.n, NULL, 0);
+        cps_free(&lw);
+      }
+    }
+    cps_free(&w);
+    pos = end;
+    while (pos < len && (data[pos] == '\n' || data[pos] == '\r')) pos++;
+  }
+  g->has_host_vocab = 1;
+  return 0;
+}
+
+/* English letter names for initialisms and time abbreviations. */
+static const char *letter_ipa_lower[26] = {
+    "ej", "bi", "si", "di", "i", "ɛf", "dʒi", "etʃ", "aj", "dʒej",
+    "kej", "ɛl", "ɛm", "ɛn", "ow", "pi", "kju", "ar", "ɛs", "ti",
+    "ju", "vi", "dʌbəlju", "ɛks", "waj", "zi",
+};
+
+/* Spell `word` (uppercase ASCII letters and optional dots) as English letter
+ * names; returns 0 and sets *out when `word` is an initialism. */
+static int spell_initialism_c(const cps *w, cps *out) {
+  size_t letters = 0;
+  cps acc = {0};
+  for (size_t i = 0; i < w->n; i++) {
+    int32_t c = w->v[i];
+    if (c == '.') continue;
+    /* raw-case input from the pre-scan: initialisms are upper-case A-Z */
+    if (c < 'A' || c > 'Z') { cps_free(&acc); return 0; }
+    cps nmc = {0};
+    utf8_decode(letter_ipa_lower[c - 'A'], strlen(letter_ipa_lower[c - 'A']), &nmc);
+    cps_cat(&acc, &nmc);
+    cps_free(&nmc);
+    letters++;
+  }
+  if (letters < 2) { cps_free(&acc); return 0; }
+  *out = acc;
+  return 1;
+}
+
+/* Digit-prefixed time abbreviation ("6am", "9 p.m.", "2 PM"): digits pass
+ * through and the letters are spelled. Returns 0 and sets *out on a match. */
+static int time_abbrev_c(const cps *w, cps *out) {
+  size_t i = 0, digits = 0;
+  cps acc = {0};
+  while (i < w->n && w->v[i] >= '0' && w->v[i] <= '9') {
+    cps_append(&acc, w->v[i], 1);
+    i++; digits++;
+  }
+  if (!digits) { cps_free(&acc); return 0; }
+  /* optional dots between/around the letters, then am/pm (any case) */
+  size_t letters = 0;
+  for (; i < w->n; i++) {
+    int32_t c = w->v[i];
+    if (c == '.' || c == ' ') continue;
+    /* the text is lower-cased before this runs: accept both cases */
+    if (c >= 'A' && c <= 'Z') c = c - 'A' + 'a';
+    if (c < 'a' || c > 'z') { cps_free(&acc); return 0; }
+    cps nmc = {0};
+    utf8_decode(letter_ipa_lower[c - 'a'], strlen(letter_ipa_lower[c - 'a']), &nmc);
+    cps_cat(&acc, &nmc);
+    cps_free(&nmc);
+    letters++;
+  }
+  if (letters != 2) { cps_free(&acc); return 0; }
+  *out = acc;
+  return 1;
 }
 
 /* ======================================================================== */
@@ -1079,9 +1166,31 @@ char *afrig2p_to_ipa(const afrig2p *g, const char *text, const char *sep) {
     return NULL;
   }
   cps t = normalize_text(g, in.v, in.n, 1);
+  /* case-preserved copy: initialisms (USA, U.S.A) are invisible after
+   * lower-casing, so they are pre-scanned from the raw input below */
+  cps raw = cps_from(in.v, in.n);
   cps_free(&in);
   cps out = {0};
   tokens toks = tokenize(&t);
+  map init_map = {0};
+  if (g->has_english) {
+    tokens rtoks = tokenize(&raw);
+    for (size_t ri = 0; ri < rtoks.n; ri++) {
+      if (!rtoks.v[ri].is_word) continue;
+      cps w = cps_from(raw.v + rtoks.v[ri].start,
+                       rtoks.v[ri].end - rtoks.v[ri].start);
+      cps spell = {0};
+      if (spell_initialism_c(&w, &spell)) {
+        cps lw = lower_of(w.v, w.n);
+        map_put(&init_map, lw.v, lw.n, spell.v, spell.n);
+        cps_free(&lw);
+      }
+      cps_free(&w);
+      cps_free(&spell);
+    }
+    free(rtoks.v);
+    cps_free(&raw);
+  }
   size_t k = 0;
   while (k < toks.n) {
     if (!toks.v[k].is_word) {
@@ -1089,9 +1198,72 @@ char *afrig2p_to_ipa(const afrig2p *g, const char *text, const char *sep) {
       k++;
       continue;
     }
+    const int32_t *v = t.v + toks.v[k].start;
+    size_t n = toks.v[k].end - toks.v[k].start;
     int matched = 0;
-    if (g->has_english) {
-      for (int step = 3; step >= 1; step--) {
+
+    /* Host-vocabulary protection: a word the host language itself uses is read
+     * with the host tables, never with the code-switch lexicon. */
+    int host_word = 0;
+    if (g->has_host_vocab) {
+      cps lw = lower_of(v, n);
+      host_word = map_get(&g->host_vocab, lw.v, lw.n) != NULL;
+      cps_free(&lw);
+    }
+
+    if (g->has_english && !host_word) {
+      /* Initialisms (USA, U.S.A, FAQ): looked up from the raw-text pre-scan. */
+      cps lw = lower_of(v, n);
+      const entry *ie = map_get(&init_map, lw.v, lw.n);
+      cps_free(&lw);
+      if (ie && ie->vn > 0) {
+        cps_append(&out, ie->val, ie->vn);
+        k++;
+        matched = 1;
+      }
+      /* Digit-prefixed time abbreviations: 6am, 9PM -> digits + letter names. */
+      if (!matched) {
+        cps spell = {0};
+        if (time_abbrev_c(&(cps){.v = (int32_t *)v, .n = n}, &spell) && spell.n > 0) {
+          cps_append(&out, spell.v, spell.n);
+          k++;
+          matched = 1;
+        }
+        cps_free(&spell);
+      }
+      /* Spaced time abbreviations: "6" + "am" — the letters attach to a
+       * preceding all-digit token. */
+      if (!matched && k >= 2 && toks.v[k - 2].is_word) {
+        const int32_t *pv = t.v + toks.v[k - 2].start;
+        size_t pn = toks.v[k - 2].end - toks.v[k - 2].start;
+        int all_digits = pn > 0;
+        for (size_t di = 0; di < pn && all_digits; di++)
+          if (pv[di] < '0' || pv[di] > '9') all_digits = 0;
+        cps lw = lower_of(v, n);
+        size_t wr = 0;
+        for (size_t di = 0; di < lw.n; di++)
+          if (lw.v[di] != '.') lw.v[wr++] = lw.v[di];
+        lw.n = wr;
+        if (all_digits && lw.n == 2 &&
+            (lw.v[0] == 'a' || lw.v[0] == 'p') && lw.v[1] == 'm') {
+          cps spell = {0};
+          const char *n1 = letter_ipa_lower[lw.v[0] - 'a'];
+          const char *n2 = letter_ipa_lower[lw.v[1] - 'a'];
+          while (*n1) { cps_push(&spell, (int32_t)(unsigned char)*n1); n1++; }
+          while (*n2) { cps_push(&spell, (int32_t)(unsigned char)*n2); n2++; }
+          cps_append(&out, spell.v, spell.n);
+          cps_free(&spell);
+          cps_free(&lw);
+          k++;
+          matched = 1;
+        } else {
+          cps_free(&lw);
+        }
+      }
+    }
+
+    if (g->has_english && !host_word && !matched) {
+      for (int step = 5; step >= 1; step--) {
         size_t last_word_idx = k + (step - 1) * 2;
         if (last_word_idx < toks.n && toks.v[last_word_idx].is_word) {
           int all_words = 1;
@@ -1116,8 +1288,6 @@ char *afrig2p_to_ipa(const afrig2p *g, const char *text, const char *sep) {
     }
     if (matched) continue;
 
-    const int32_t *v = t.v + toks.v[k].start;
-    size_t n = toks.v[k].end - toks.v[k].start;
     cpslist seg = {0};
     segment(g, v, n, &seg);
     cps j = list_join(&seg, &sp);
@@ -1129,5 +1299,6 @@ char *afrig2p_to_ipa(const afrig2p *g, const char *text, const char *sep) {
   free(toks.v);
   cps_free(&t);
   cps_free(&sp);
+  map_free(&init_map);
   return finish(&out);
 }

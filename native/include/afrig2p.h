@@ -62,6 +62,13 @@ AFRIG2P_API int afrig2p_has_ipa(const afrig2p *g);
  * Pass NULL to disable (the default). Returns 0 on success. Not thread-safe w.r.t. conversions. */
 AFRIG2P_API int afrig2p_set_english_words(afrig2p *g, const char *data, size_t len);
 
+/* Host-vocabulary protection: pass a newline-separated word list ("word\n...") of words
+ * the host language itself uses. In IPA mode, a single word present in this list is
+ * always read with the host language's own tables, never with the code-switch lexicon
+ * (Twi "bu"/"ase" must stay Twi even though French spells them the same way).
+ * Pass NULL to disable (the default). Returns 0 on success. */
+AFRIG2P_API int afrig2p_set_host_vocab(afrig2p *g, const char *data, size_t len);
+
 /* Convert UTF-8 text. `sep` (UTF-8, may be NULL meaning "") joins the units
  * inside a word, exactly like the Python `sep` argument; word boundaries
  * (spaces, punctuation) are always preserved. Returns a malloc'd UTF-8 string
