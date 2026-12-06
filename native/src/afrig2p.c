@@ -624,7 +624,7 @@ static int time_abbrev_c(const cps *w, cps *out) {
   size_t i = 0, digits = 0;
   cps acc = {0};
   while (i < w->n && w->v[i] >= '0' && w->v[i] <= '9') {
-    cps_append(&acc, w->v[i], 1);
+    cps_append(&acc, &w->v[i], 1);
     i++; digits++;
   }
   if (!digits) { cps_free(&acc); return 0; }
