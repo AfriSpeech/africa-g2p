@@ -1189,8 +1189,8 @@ char *afrig2p_to_ipa(const afrig2p *g, const char *text, const char *sep) {
       cps_free(&spell);
     }
     free(rtoks.v);
-    cps_free(&raw);
   }
+  cps_free(&raw);
   size_t k = 0;
   while (k < toks.n) {
     if (!toks.v[k].is_word) {
