@@ -125,16 +125,29 @@ class G2P:
 
     # ------------------------------------------------------------------ public
     def convert(self, text: str, *, sep: str = "", lower: bool = True,
-                codeswitch: bool | dict[str, str] | None = None) -> str:
-        """Convert a full text string to an IPA string."""
+                codeswitch: bool | dict[str, str] | None = None,
+                host_vocab: bool = True) -> str:
+        """Convert a full text string to an IPA string.
+
+        `codeswitch` (default: the constructor's value) routes embedded English
+        and French loanwords through the bundled lexicons; `host_vocab` (default
+        on) protects words the host language itself uses, so host G2P always
+        wins over a lexicon entry."""
         cs = getattr(self, "codeswitch", False) if codeswitch is None else codeswitch
         if cs and self.output == "ipa":
-            from .codeswitch import convert_codeswitch, load_codeswitch_dict
-            lexicon = cs if isinstance(cs, dict) else load_codeswitch_dict()
+            from .codeswitch import (convert_codeswitch, load_codeswitch_dict,
+                                     load_merged_lexicons, load_host_vocab)
+            if isinstance(cs, dict):
+                lexicon = cs
+                hv = frozenset()
+            else:
+                lexicon = load_merged_lexicons(self.code)
+                hv = load_host_vocab().get(self.code, frozenset()) if host_vocab else frozenset()
             if lexicon:
                 return convert_codeswitch(
                     text, self.code, lexicon,
-                    lambda w, l: self._convert_word(normalize_text(w, lower=lower), sep=sep)
+                    lambda w, l: self._convert_word(normalize_text(w, lower=lower), sep=sep),
+                    host_vocab=hv
                 )
 
         text = normalize_text(text, lower=lower)
