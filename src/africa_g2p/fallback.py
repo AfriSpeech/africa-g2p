@@ -110,16 +110,43 @@ _FOLD_TRANSLATION = str.maketrans({
 })
 
 
+def _fold_latin(fragment: str) -> str:
+    """Strip accents and map Latin special letters to lowercase ``a-z``."""
+    fragment = unicodedata.normalize("NFD", fragment)
+    fragment = "".join(ch for ch in fragment if not unicodedata.combining(ch))
+    fragment = fragment.lower().translate(_FOLD_TRANSLATION)
+    return "".join(ch for ch in fragment if "a" <= ch <= "z")
+
+
 def fold_unaccented(text: str) -> str:
-    """ASCII-fold a Latin-script text to lowercase ``a-z`` letters only.
+    """ASCII-fold Latin text to lowercase ``a-z`` letters only.
 
     This is the universal fallback for a language with no G2P rule table:
     accents are removed while the base letters are kept
     (``ê -> e``, ``ō -> o``, ``ñ -> n``, ``š -> s``), ordinary Latin letters
     keep their normal form, and apostrophes, glottal-stop marks, punctuation
     and whitespace are dropped.
+
+    Characters from non-Latin scripts are romanised first with the package's
+    built-in universal fallback table (uroman-derived spellings), then folded
+    to ``a-z``.  Thus Ethiopic, Arabic, Cyrillic, N'Ko, Tifinagh and other
+    scripted languages can still produce a universal form when they have no
+    G2P rule table of their own.
     """
-    text = unicodedata.normalize("NFD", text)
-    text = "".join(ch for ch in text if not unicodedata.combining(ch))
-    text = text.lower().translate(_FOLD_TRANSLATION)
-    return "".join(ch for ch in text if "a" <= ch <= "z")
+    from .convert import universal_fallback
+
+    out: list[str] = []
+    for ch in unicodedata.normalize("NFD", text):
+        if unicodedata.combining(ch):
+            continue
+        low = ch.lower()
+        latin = _fold_latin(low)
+        if latin:
+            out.append(latin)
+            continue
+        mapped = universal_fallback(ch)
+        if mapped is None:
+            mapped = universal_fallback(low)
+        if mapped:
+            out.append(_fold_latin(mapped))
+    return "".join(out)

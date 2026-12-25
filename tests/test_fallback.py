@@ -165,3 +165,13 @@ def test_fold_unaccented_drops_apostrophes_and_punctuation():
     from africa_g2p import fold_unaccented
 
     assert fold_unaccented("ꞌwal ʼa, b-c.") == "walabc"
+
+
+def test_fold_unaccented_romanizes_non_latin_scripts():
+    from africa_g2p import fold_unaccented
+
+    # Languages without a G2P table still get a universal form via the built-in
+    # uroman-derived universal fallback table.
+    assert fold_unaccented("ገዛ ኦሮሞ ቋንቋ") == "gazaaoromoqwaaneqwaa"
+    assert fold_unaccented("Привет мир") == "privetmir"
+    assert fold_unaccented("ߒߞߏ") == "nkoo"
