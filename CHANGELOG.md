@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.2 — Romanise non-Latin scripts in the unaccented fallback
+
+### Changed
+
+- `fold_unaccented(text)` now romanises characters from non-Latin scripts using the
+  built-in uroman-derived universal fallback table before folding to lowercase `a-z`.
+  Scripted languages without an africa-g2p rule table (e.g. Ethiopic Oromo, Cyrillic,
+  Arabic, N'Ko, Tifinagh) now produce a usable universal form instead of being dropped.
+
 ## 0.4.1 — Unaccented universal fallback for languages without G2P tables
 
 ### Added
