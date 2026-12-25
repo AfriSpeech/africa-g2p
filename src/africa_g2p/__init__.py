@@ -5,6 +5,7 @@ from .codeswitch import (convert_codeswitch, load_codeswitch_dict,
 from .convert import (GraphemeConverter, UNIVERSAL, PROXY, convert_lang,
                       convert_to_ipa, from_ipa, roundtrip,
                       universal_fallback, to_proxy, from_proxy)
+from .fallback import fold_unaccented
 from .english import ENGLISH_CODES, EnglishG2P, EspeakUnavailable
 from .g2p import G2P, g2p
 from .pipeline import AfricaPipeline
@@ -33,6 +34,7 @@ __all__ = [
     "UNIVERSAL",
     "PROXY",
     "universal_fallback",
+    "fold_unaccented",
     "to_proxy",
     "from_proxy",
     "EnglishG2P",
