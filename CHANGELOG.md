@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1 — Unaccented universal fallback for languages without G2P tables
+
+### Added
+
+- `fold_unaccented(text)`: ASCII-fold Latin text to lowercase `a-z` for languages that
+  do not yet have an africa-g2p rule table. Accents are removed while base letters are kept
+  (`ê -> e`, `ō -> o`, `ñ -> n`, `š -> s`); apostrophes, glottal-stop marks and punctuation
+  are dropped.
+
 ## 0.4.0 — French code-switching, host-vocabulary protection, initialisms
 
 ### Added

@@ -16,6 +16,8 @@ languages (`q`, `y` in some orthographies) is left out rather than guessed at.
 """
 from __future__ import annotations
 
+import unicodedata
+
 from typing import Dict, Final
 
 #: letter -> IPA, for letters missing from a language's own grapheme table
@@ -90,3 +92,34 @@ SPACING_TONE: Final[frozenset] = frozenset("ˈˉˊˋˌ˗˖")
 def fallback_ipa(char: str) -> str | None:
     """The conventional reading for `char`, or None if there is no safe default."""
     return FALLBACK_IPA.get(char) or FALLBACK_IPA.get(char.lower())
+
+
+# ---------------------------------------------------------------------------
+# Unicode ASCII fold for languages with no G2P table at all
+# ---------------------------------------------------------------------------
+# Some OPUS/corpus languages have no africa-g2p chart yet, but their orthography
+# is Latin with ordinary accents (Tshiluba ê â û ô î, Setswana š, etc.).  Their
+# universal form is the unaccented a-z base letters; glottal-stop apostrophes and
+# punctuation are dropped just as they are in the regular universal path.
+_FOLD_TRANSLATION = str.maketrans({
+    "æ": "ae", "œ": "oe", "ø": "o", "ß": "ss", "ð": "d", "þ": "th",
+    "ł": "l", "đ": "d", "ħ": "h", "ı": "i", "ŋ": "ng", "ɲ": "ny",
+    "ɛ": "e", "ɔ": "o", "ɨ": "i", "ʉ": "u", "ə": "e", "ɑ": "a",
+    "ɐ": "a", "ɒ": "o", "ɓ": "b", "ɗ": "d", "ƒ": "f", "ʋ": "v",
+    "ɩ": "i", "ʊ": "u", "ɾ": "r", "ʃ": "sh", "ʒ": "zh",
+})
+
+
+def fold_unaccented(text: str) -> str:
+    """ASCII-fold a Latin-script text to lowercase ``a-z`` letters only.
+
+    This is the universal fallback for a language with no G2P rule table:
+    accents are removed while the base letters are kept
+    (``ê -> e``, ``ō -> o``, ``ñ -> n``, ``š -> s``), ordinary Latin letters
+    keep their normal form, and apostrophes, glottal-stop marks, punctuation
+    and whitespace are dropped.
+    """
+    text = unicodedata.normalize("NFD", text)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.lower().translate(_FOLD_TRANSLATION)
+    return "".join(ch for ch in text if "a" <= ch <= "z")

@@ -148,3 +148,20 @@ def test_language_defining_the_mark_still_wins():
     g.graphemes["ˈ"] = "˥"
     g._keys.add("ˈ")
     assert g.phonemes("ˈze") == ["˥", "z", "e"]
+
+
+
+# ------------------------------------------------------- unaccented universal fold
+
+def test_fold_unaccented_strips_accents_keeps_base_letters():
+    from africa_g2p import fold_unaccented
+
+    assert fold_unaccented("Bé Mí") == "bemi"
+    assert fold_unaccented("ê â û ô î ç ã ñ š ō") == "eauoicanso"
+    assert fold_unaccented("æ œ ø ß ı") == "aeoeossi"
+
+
+def test_fold_unaccented_drops_apostrophes_and_punctuation():
+    from africa_g2p import fold_unaccented
+
+    assert fold_unaccented("ꞌwal ʼa, b-c.") == "walabc"
