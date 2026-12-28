@@ -28,7 +28,7 @@ from typing import List
 
 ENGLISH_CODES = {"eng", "en", "eng-us", "eng-gb"}
 
-_VOICE = {"eng": "en-us", "en": "en-us", "eng-us": "en-us", "eng-gb": "en-gb"}
+_VOICE = {"eng": "en-gb", "en": "en-gb", "eng-us": "en-us", "eng-gb": "en-gb"}
 
 # espeak writes affricates as two bare characters; the rule tables use tie bars. Applied
 # as a string replacement before the character-level normalisation below.
@@ -71,7 +71,7 @@ class EnglishG2P:
     other language.
 
         >>> EnglishG2P().convert("through though tough thought")
-        'θɹuː ðoʊ tʌf θɔːt'
+        'θɹuː ðəʊ tʌf θɔːt'
         >>> EnglishG2P().phonemes("knight")
         ['n', 'aɪ', 't']
     """
@@ -82,7 +82,7 @@ class EnglishG2P:
                              "to fall back on for native-orthography units")
         self.code = code
         self.output = output
-        self.voice = _VOICE.get(code, "en-us")
+        self.voice = _VOICE.get(code, "en-gb")
 
     def convert(self, text: str, *, sep: str = "", lower: bool = True) -> str:
         return sep.join(self.phonemes(text)) if sep else self._raw(text)
