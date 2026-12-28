@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.3 — English G2P defaults to British espeak (`en-gb`)
+
+### Changed
+
+- `EnglishG2P()` and `g2p(..., "eng" | "en")` now default to espeak-ng's British
+  English voice (`en-gb`), matching the `eng-gb` voice already used by the
+  cross-language `convert_to_ipa` path. Pass `eng-us` explicitly for American English.
+- Example: `EnglishG2P().convert("Titus")` is now `taɪtəs` (crisp `t`) rather than the
+  American-flapped `taɪɾəs`.
+
 ## 0.4.2 — Romanise non-Latin scripts in the unaccented fallback
 
 ### Changed

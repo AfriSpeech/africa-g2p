@@ -53,8 +53,10 @@ apt install espeak-ng            # or: brew install espeak-ng
 from africa_g2p import AfricaPipeline
 
 AfricaPipeline(lang="eng").run("through though tough thought", sep=" ")
-# 'θɹuː ðoʊ tʌf θɔːt'
+# 'θɹuː ðəʊ tʌf θɔːt'
 ```
+
+English defaults to espeak-ng's British voice (`en-gb`). Use `eng-us` for American English.
 
 **Why it cannot use the tables.** Greedy longest-match over a grapheme table is the right
 algorithm for the shallow orthographies in this package, and the wrong one for English: it maps

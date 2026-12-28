@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(not HAVE_ESPEAK, reason="espeak-ng not installed
 
 
 @pytest.mark.parametrize("word,expected", [
-    ("through", "θɹuː"), ("though", "ðoʊ"), ("tough", "tʌf"), ("thought", "θɔːt"),
+    ("through", "θɹuː"), ("though", "ðəʊ"), ("tough", "tʌf"), ("thought", "θɔːt"),
 ])
 def test_ough_words_are_distinct(word, expected):
     """The exact failure of the rule table: these four collapsed into one string."""
@@ -109,6 +109,13 @@ def test_english_codes_all_route() -> None:
     for code in ENGLISH_CODES:
         out = AfricaPipeline(lang=code).run("thought")
         assert "θ" in out, f"{code} did not route to espeak: {out!r}"
+
+
+def test_english_default_is_british() -> None:
+    assert EnglishG2P().voice == "en-gb"
+    assert EnglishG2P().convert("Titus") == "taɪtəs"
+    assert EnglishG2P("eng-us").voice == "en-us"
+    assert EnglishG2P("eng-us").convert("Titus") == "taɪɾəs"
 
 
 def test_other_languages_unaffected() -> None:
