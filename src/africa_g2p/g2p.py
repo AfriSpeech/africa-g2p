@@ -12,6 +12,7 @@ from typing import Dict, List, Optional
 
 from .fallback import SPACING_TONE, fallback_ipa
 from .loader import load_rules
+from .standard import STANDARD_IPA, standardize_ipa
 from .normalizer import (clean_ipa, fold_confusables, normalize_text, tie_affricates,
                          tokenize)
 
@@ -33,6 +34,8 @@ class G2P:
                     yields the Latin romanisation when one is available (falling back to
                     the native script otherwise). Or
                     "ipa": International Phonetic Alphabet transcription; or
+                    "g2p-standard": regularised IPA (canonical symbols, tie bars and
+                    Unicode composition), used as the basis for WorldBet universal; or
                     "latin": romanise a non-Latin script to its Latin form (uses the
                     language's script→Latin map; Latin input passes through unchanged).
             unknown: how to treat a grapheme with no mapping —
@@ -54,8 +57,8 @@ class G2P:
                    nouns and named entities via the code-switching lexicon (espeak-ng IPA)
                    while preserving surrounding words in native African G2P.
         """
-        if output not in ("ipa", "grapheme", "latin"):
-            raise ValueError("output must be 'ipa', 'grapheme', or 'latin'")
+        if output not in ("ipa", "grapheme", "latin", STANDARD_IPA):
+            raise ValueError("output must be 'ipa', 'grapheme', 'g2p-standard', or 'latin'")
         self.code = code
         self.output = output
         self.unknown = unknown
@@ -75,8 +78,8 @@ class G2P:
         Used by the cross-language converter for its virtual ``"universal"`` language
         (the per-IPA majority grapheme set), which is not a file on disk.
         """
-        if output not in ("ipa", "grapheme", "latin"):
-            raise ValueError("output must be 'ipa', 'grapheme', or 'latin'")
+        if output not in ("ipa", "grapheme", "latin", STANDARD_IPA):
+            raise ValueError("output must be 'ipa', 'grapheme', 'g2p-standard', or 'latin'")
         self = cls.__new__(cls)
         self.code = rules.get("code", "?")
         self.output = output
@@ -100,7 +103,7 @@ class G2P:
         # three separate symbols. Safe here because a value is one grapheme's realisation;
         # the same normalisation over converted text could tie two adjacent phonemes.
         self.graphemes: Dict[str, str] = {
-            _norm(g): (tie_affricates(ipa) if self.output == "ipa" else ipa)
+            _norm(g): (tie_affricates(ipa) if self.output in ("ipa", STANDARD_IPA) else ipa)
             for g, ipa in rules["graphemes"].items()
         }
         # Romanization table: native-script unit -> Latin form (for output="latin").
@@ -134,7 +137,7 @@ class G2P:
         on) protects words the host language itself uses, so host G2P always
         wins over a lexicon entry."""
         cs = getattr(self, "codeswitch", False) if codeswitch is None else codeswitch
-        if cs and self.output == "ipa":
+        if cs and self.output in ("ipa", STANDARD_IPA):
             from .codeswitch import (convert_codeswitch, load_codeswitch_dict,
                                      load_merged_lexicons, load_host_vocab)
             if isinstance(cs, dict):
@@ -211,7 +214,7 @@ class G2P:
                 # Spacing tone bars carry tone, not a segment. They never attach to a base
                 # letter, so without this each one counted as an unknown grapheme and the
                 # Kru orthographies looked unphonemisable on tone notation alone.
-                if (self.output == "ipa" and self.fallback and ch in SPACING_TONE
+                if (self.output in ("ipa", STANDARD_IPA) and self.fallback and ch in SPACING_TONE
                         and ch not in self.graphemes):
                     i += 1
                     continue
@@ -219,8 +222,11 @@ class G2P:
                     # stray combining mark with no base — attach or drop silently
                     i += 1
                     continue
-                sub = fallback_ipa(ch) if (self.fallback and self.output == "ipa") else None
-                units.append(sub if sub is not None else self._handle_unknown(ch))
+                sub = fallback_ipa(ch) if (self.fallback and self.output in ("ipa", STANDARD_IPA)) else None
+                out_unit = sub if sub is not None else self._handle_unknown(ch)
+                if self.output == STANDARD_IPA and out_unit:
+                    out_unit = standardize_ipa(out_unit)
+                units.append(out_unit)
                 i += 1
                 continue
             base_ipa, length = match
@@ -231,7 +237,7 @@ class G2P:
             while i < n and unicodedata.combining(text[i]):
                 raw += text[i]
                 i += 1
-            if self.output == "ipa":
+            if self.output in ("ipa", STANDARD_IPA):
                 # A mark the language does not define is currently dropped. That is right
                 # for decoration, but dot-below is segmental: Yoruba, Igbo and Edoid write
                 # /ɛ ɔ ʃ/ as ẹ ọ ṣ, and no chart lists them, so `ẹgbẹ` came out as the wrong
@@ -245,7 +251,8 @@ class G2P:
                         raw = "".join(m for m in raw if m in self.diacritics)
                 suffix = "".join(self.diacritics.get(m, "") for m in raw)
                 unit = base_ipa + suffix
-                units.append(clean_ipa(unit) if self.clean else unit)
+                clean_unit = clean_ipa(unit) if self.clean else unit
+                units.append(standardize_ipa(clean_unit) if self.output == STANDARD_IPA else clean_unit)
             elif self.output == "latin":
                 # native-script unit -> Latin form (Latin input maps to itself)
                 base = self.romanization.get(chunk, chunk)

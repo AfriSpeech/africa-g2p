@@ -9,8 +9,8 @@ pronunciation lexicons, and linguistic tooling. Four things, from one set of rul
 - **Between languages.** Write one language's text in another's orthography.
 - **One shared spelling.** `universal` writes each sound the way most languages write it, so
   text from different languages lines up in a single column.
-- **A reversible plain-ASCII form.** `proxy` writes any orthography in a–z and reads back
-  exactly — 565 of 565 languages round-trip every character.
+- **A reversible WorldBet universal.** `worldbet` writes standardised IPA as a plain-ASCII
+  WorldBet-style stream that can be read back into a language's orthography.
 
 Many languages support **multiple scripts** (e.g. Vai syllabary and Latin), and non-Latin
 scripts are **romanised** with [uroman](https://github.com/isi-nlp/uroman), baked into a table
@@ -98,8 +98,9 @@ One-shot helper and CLI:
 
 ```python
 from africa_g2p import g2p
-g2p("nyini", "dyu", sep=" ")                 # 'ny i n i'   (native)
-g2p("nyini", "dyu", output="ipa", sep=" ")   # 'ɲ i n i'    (IPA)
+g2p("nyini", "dyu", sep=" ")                            # 'ny i n i'   (native)
+g2p("nyini", "dyu", output="ipa", sep=" ")              # 'ɲ i n i'    (IPA)
+g2p("nyini", "dyu", output="g2p-standard", sep=" ")     # regularised IPA
 ```
 
 ```bash
@@ -121,7 +122,8 @@ for every language, so the two cannot drift apart.
 | `output` | What you get | Example (`Onyankopɔn`, Twi) |
 |----------|--------------|------------------------------|
 | `"grapheme"` *(default)* | Native writing units; multigraphs kept whole; tone/diacritics preserved. For non-Latin scripts, emits the Latin romanisation when available. | `o ny a n k o p ɔ n` |
-| `"ipa"` | IPA transcription; tone → IPA marks; guaranteed to contain only IPA symbols | `o ɲ a n kʰ o pʰ ɔ n` |
+| `"ipa"` | IPA transcription; tone → IPA marks; guaranteed to contain only IPA symbols | `o ɲ a n k o p ɔ n` |
+| `"g2p-standard"` | Regularised IPA (canonical `ɡ`, tied affricates, NFC); basis of WorldBet universal | `o ɲ a n k o p ɔ n` |
 
 Both modes are first-class — pick per task:
 
@@ -230,33 +232,37 @@ back as the single winner phoneme, and the greedy reader applies universal graph
 ```bash
 africa-g2p twi "Onyankopɔn" --to ewe        # convert to another language
 africa-g2p twi "Onyankopɔn" --to universal  # convert to the majority grapheme set
-africa-g2p twi "Onyankopɔn" --to proxy      # ... and keep it readable back
+africa-g2p twi "Onyankopɔn" --to worldbet   # reversible WorldBet universal stream
+africa-g2p twi "Onyankopɔn" --g2p-standard  # regularised IPA
 ```
 
-### Getting the orthography back
+### Reversible WorldBet universal
 
 `universal` cannot be read back: it spells a sound the way most languages spell it, so Twi `/o/`
 and `/ɔ/` both become `<o>`. That is what makes text from different languages comparable, and it
 is lossy by design.
 
-Use `proxy` when you need the original text back. It writes any orthography in plain a–z and
-reads back exactly:
+Use `worldbet` when you need a shared universal stream that is also reversible. It is layered on
+the new `output="g2p-standard"` mode (regularised IPA: canonically `ɡ`, tied affricates, NFC):
 
 ```python
-from africa_g2p import PROXY, convert_lang
+from africa_g2p import WORLDBET, convert_lang
 
-p = convert_lang("Onyankopɔn", "twi", PROXY)   # 'onyankopxoxn'
-convert_lang(p, PROXY, "twi")                  # 'onyankopɔn'
+wb = convert_lang("Onyankopɔn", "twi", WORLDBET)  # 'o|ny|a|n|k|o|p|O|n'
+convert_lang(wb, WORLDBET, "twi")                 # 'onyankopɔn'
 ```
 
-One rule, the same in every language: an a–z letter stands for itself, a literal `x` doubles to
-`xx`, and anything else is written `x…x` — `ɔ` is `xox`, `ŋ` is `xngx`, a tone accent is `xqx`.
-Reading it back is a scan, so nothing can be misread and **every language round-trips exactly**:
-565 of 565 measured on real corpus text, every character.
+Inside each word, `|` separates phoneme tokens. Each token is a sequence of WorldBet-style
+component codes joined with `_` (for example `k_~w` for labialised `/k/`, `a_~9` for a high-tone
+`/a/`), with deterministic `qXXXX` escapes for rare IPA symbols outside the table. Spaces and
+punctuation are preserved. Reading WorldBet back decodes each token to standardised IPA and then
+writes the target language's orthography with `africa-g2p`; the IPA-level round trip is exact.
 
-Pick `universal` for a shared column across languages, `proxy` when the text has to survive the
-trip home. Proxy text is longer and less pretty; that is the price of a guarantee with no
-exceptions.
+Pick `universal` for the existing lossy majority-grapheme column, and `worldbet` for a reversible
+universal interchange format. All existing training and inference code remains on the original
+`universal` mode.
+
+`PROXY` has been removed; the new `worldbet` mode replaces it for reversible ASCII interchange.
 
 Non-Latin scripts are romanised with [uroman](https://github.com/isi-nlp/uroman) rather than
 mapped by hand, so Amharic, Tigrinya, Vai, Tifinagh and N'Ko read the way those scripts are
@@ -309,7 +315,7 @@ G2P(code, *, output="grapheme", unknown="passthrough", clean=True)
     .phonemes(text)                         # -> list[str] of phoneme units
 ```
 
-- `output`: `"grapheme"` (native orthography, default) or `"ipa"`.
+- `output`: `"grapheme"` (native orthography, default), `"ipa"`, or `"g2p-standard"` (regularised IPA).
 - `unknown`: `"passthrough"` (keep), `"drop"`, or `"mark"` (→ `�`, handy for measuring coverage).
 - `clean` *(IPA mode only)*: keep the output free of stray orthographic accents. Grapheme mode
   always preserves the written form.
