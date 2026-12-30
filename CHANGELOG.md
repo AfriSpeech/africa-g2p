@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 — g2p-standard and reversible WorldBet universal (2026-12-30)
+
+### Added
+
+- `G2P(..., output="g2p-standard")` (`STANDARD_IPA`): regularised IPA that keeps the
+  existing `ipa`/`grapheme` modes untouched. It canonicalises ASCII `g` → `ɡ`, colon
+  length, tie bars/affricates, and NFC composition.
+- Reversible WorldBet universal mode: `WORLDBET = "worldbet"` can be used as either a
+  target or source in `GraphemeConverter`/`convert_lang`/`g2p-standard` pipelines.
+  It encodes standardised IPA as a plain-ASCII WorldBet-style token stream with
+  component modifiers joined by `_` and phoneme tokens joined by `|`; decoding returns
+  standard IPA and then the target language's orthography.
+- CLI `--g2p-standard` and `--to worldbet`.
+
+### Removed
+
+- `PROXY` mode, `to_proxy` / `from_proxy`, its CLI path, data files and tests.
+
+## 0.4.3
 ## 0.4.3 — English G2P defaults to British espeak (`en-gb`)
 
 ### Changed

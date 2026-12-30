@@ -28,32 +28,30 @@ from functools import lru_cache
 from .g2p import G2P
 from .loader import load_rules, LanguageNotFoundError
 from .normalizer import normalize_text, tie_affricates, tokenize
+from .standard import STANDARD_IPA, standardize_ipa
+from .worldbet import TOKEN_SEP, decode_unit, encode_unit, token_cluster_pattern
 
 _DATA = Path(__file__).resolve().parent / "data"
 _FALLBACK_FILE = _DATA / "universal_fallback.json"
-_ESCAPES_FILE = _DATA / "proxy_escapes.json"
 _UNIVERSAL_FILE = _DATA / "ipa_universal_graphemes.json"
 
 # Virtual language code: "write every phoneme with the grapheme most languages use".
 UNIVERSAL = "universal"
 
-# Virtual language code: a per-language alphabet that reads back.
-#
-# `universal` writes each sound the way most languages write it, which is what
-# makes text from different languages comparable, and is lossy on purpose --
-# Twi writes both /o/ and /ɔ/ as "o". A proxy alphabet is the same idea made
-# reversible for one language: it starts from the universal spelling and moves
-# a grapheme off it only where reversibility demands, so Twi writes /ɔ/ "ox"
-# while Ewe writes it "oh". Comparable across languages or reversible within
-# one -- no single spelling can be both, which is why these are two targets.
-PROXY = "proxy"
+# Virtual language code: a reversible WorldBet ASCII representation layered on
+# top of standardised IPA.  It is separate from `universal`: the majority
+# grapheme set is kept exactly as it was for existing training/inference, while
+# `worldbet` is the documented reversible route (language -> standard IPA ->
+# WorldBet, and back).
+WORLDBET = "worldbet"
 
-_VIRTUAL = (UNIVERSAL, PROXY)
+_VIRTUAL = (UNIVERSAL, WORLDBET)
 
 _universal_forward: Dict[str, str] = {}
 _universal_reverse: Dict[str, str] = {}
 _universal_g2p: "G2P | None" = None
 _reverse_cache: Dict[str, Dict[str, str]] = {}
+_standard_reverse_cache: Dict[str, Dict[str, str]] = {}
 
 # IPA aspiration marks: modifier small-h U+02B0 (ʰ) and breathy-voiced hook U+02B1 (ʱ).
 # Dropped to relax an aspirated phoneme onto its plain counterpart for matching.
@@ -320,6 +318,25 @@ def reverse_table(lang: str) -> Dict[str, str]:
     return _reverse_cache[lang]
 
 
+def standard_reverse_table(lang: str) -> Dict[str, str]:
+    """IPA -> primary grapheme for a language, using g2p-standard IPA keys.
+
+    Used by the reversible WorldBet universal path so decoded standard IPA can
+    be written back in the target language's orthography.
+    """
+    if lang not in _standard_reverse_cache:
+        rules = load_rules(lang)
+        grouped: Dict[str, set] = {}
+        for g, ipa in rules.get("graphemes", {}).items():
+            if not isinstance(ipa, str) or not ipa:
+                continue
+            key = standardize_ipa(tie_affricates(ipa))
+            grouped.setdefault(key, set()).add(g)
+        _standard_reverse_cache[lang] = {
+            ipa: _primary_grapheme(rules, cands) for ipa, cands in grouped.items()
+        }
+    return _standard_reverse_cache[lang]
+
 
 # --- plain-Latin orthographies -------------------------------------------------
 # A language whose orthography uses only the 26 basic Latin letters already *is*
@@ -534,29 +551,6 @@ def _greedy_map(text: str, table: Dict[str, str]) -> str:
     return "".join(_greedy_units(text, table))
 
 
-def proxy_tables(code: str) -> Tuple[Dict[str, str], Dict[str, str]]:
-    """(grapheme -> proxy, proxy -> grapheme) for ``code``, or two empties.
-
-    The forward table carries the combining marks as keys of their own, so a
-    marked letter the corpus never showed still comes out as letters rather
-    than as a stray accent.
-    """
-    try:
-        rules = load_rules(code)
-    except Exception:
-        return {}, {}
-    fwd = dict(rules.get("proxy") or {})
-    if fwd:
-        fwd.update(rules.get("proxy_marks") or {})
-    return fwd, rules.get("proxy_reverse") or {}
-
-
-def proxy_supported(code: str) -> bool:
-    """True when ``code`` has a proxy alphabet to convert through."""
-    fwd, rev = proxy_tables(code)
-    return bool(fwd and rev)
-
-
 def _non_latin_script(ch: str) -> bool:
     o = ord(ch)
     return (0x1200 <= o <= 0x137F or 0x0600 <= o <= 0x06FF or 0x0750 <= o <= 0x077F
@@ -587,106 +581,6 @@ def _romanise(text: str) -> str:
     return "".join(out)
 
 
-@lru_cache(maxsize=1)
-def _escapes() -> Tuple[Dict[str, str], Dict[str, str]]:
-    """(character -> payload, payload -> character) for the proxy alphabet."""
-    try:
-        d = json.loads(_ESCAPES_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return {}, {}
-    fwd = d.get("payloads", {})
-    return fwd, {v: k for k, v in fwd.items()}
-
-
-# No "x": it ends an escape, and a payload containing one was cut short --
-# the Vai syllable ꘋ encoded as "zzckwx" and came back as ٢.
-_B25 = "abcdefghijklmnopqrstuvwyz"
-
-
-def _codepoint_payload(ch: str) -> str:
-    """"zz" plus the codepoint in base 26, for a character with no entry."""
-    n, out = ord(ch), ""
-    while n:
-        out = _B25[n % 25] + out
-        n //= 25
-    return "zz" + (out or "a")
-
-
-def _payload_codepoint(payload: str) -> str | None:
-    if not payload.startswith("zz") or len(payload) < 3:
-        return None
-    n = 0
-    for c in payload[2:]:
-        if c not in _B25:
-            return None
-        n = n * 25 + _B25.index(c)
-    try:
-        return chr(n)
-    except ValueError:
-        return None
-
-
-def to_proxy(text: str) -> str:
-    """Write text in the proxy alphabet: plain a-z, and exactly reversible.
-
-    An a-z letter stands for itself, a literal x doubles to xx, and anything
-    else is written x<payload>x -- ɔ is xox, ŋ is xngx, a combining acute is
-    xqx. The code is decodable by construction, so this needs no per-language
-    table and cannot fail on a language: the earlier per-language version had
-    to check every spelling for collisions and still left 175 languages short
-    of a clean round trip.
-    """
-    fwd, _ = _escapes()
-    out = []
-    for ch in unicodedata.normalize("NFD", text):
-        if ch == "x":
-            # before the a-z test, which would otherwise pass x through and
-            # leave a real x indistinguishable from the start of an escape
-            out.append("xx")
-        elif "a" <= ch <= "z":
-            out.append(ch)
-        elif ch in fwd:
-            out.append("x" + fwd[ch] + "x")
-        elif ord(ch) < 128 and not ch.isalpha():
-            # ASCII spaces, digits and punctuation carry through as themselves.
-            # Anything outside ASCII is escaped even when it is punctuation: a
-            # guillemet is not a-z either, and proxy cannot fold it to a quote
-            # the way universal does, because it has to give back what came in.
-            out.append(ch)
-        else:
-            # No entry: encode the codepoint itself, so a letter nobody
-            # tabulated still round-trips. The Vai syllable ꘋ appears in real
-            # text and in no rule table, and used to pass through as itself.
-            out.append("x" + _codepoint_payload(ch) + "x")
-    return "".join(out)
-
-
-def from_proxy(text: str) -> str:
-    """Read proxy text back into the original orthography."""
-    _, rev = _escapes()
-    out, i = [], 0
-    while i < len(text):
-        ch = text[i]
-        if ch != "x":
-            out.append(ch)
-            i += 1
-            continue
-        if text.startswith("xx", i):
-            out.append("x")
-            i += 2
-            continue
-        j = text.find("x", i + 1)
-        if j == -1:
-            out.append(ch)
-            i += 1
-            continue
-        payload = text[i + 1:j]
-        ch = rev.get(payload) or _payload_codepoint(payload)
-        out.append(ch if ch is not None else payload)
-        i = j + 1
-    return unicodedata.normalize("NFC", "".join(out))
-
-
 def strip_apostrophes(text: str) -> str:
     """Remove apostrophes, which the universal orthography does not write."""
     return "".join(ch for ch in text if ch not in _APOSTROPHES)
@@ -713,9 +607,11 @@ class GraphemeConverter:
         """
         Args:
             source: ISO 639-3 code of the input language, or "universal" to read the
-                    majority grapheme set.
+                    majority grapheme set, or "worldbet" to read reversible WorldBet
+                    universal tokens.
             target: ISO 639-3 code of the output language, or "universal" to write
-                    every phoneme with the grapheme most languages use.
+                    every phoneme with the grapheme most languages use, or "worldbet"
+                    to write the reversible WorldBet universal stream.
             relax_aspiration: when a source phoneme has no writing in the target (e.g.
                     aspirated /tʰ/ where the target only spells plain /t/), drop the
                     aspiration mark and map the plain phoneme instead — /tɕʰ/ writes
@@ -729,51 +625,100 @@ class GraphemeConverter:
         # A plain-Latin orthography already writes the universal graphemes.
         self.passthrough = (target == UNIVERSAL and source != UNIVERSAL
                             and is_plain_latin_language(source))
-        # Proxy is one global escape scheme rather than a per-language table,
-        # so there is nothing to look up and no language it can fail on.
-        self._to_proxy = target == PROXY and source != PROXY
-        self._from_proxy = source == PROXY and target != PROXY
+        # WorldBet is an explicit, reversible token stream rather than a
+        # language orthography.  Keep it separate from `universal`.
+        self._to_worldbet = target == WORLDBET and source != WORLDBET
+        self._from_worldbet = source == WORLDBET and target != WORLDBET
+        self._both_worldbet = source == WORLDBET and target == WORLDBET
         # Forward engine: language graphemes -> IPA (or majority graphemes -> IPA).
         # Skipped entirely when passing through: a plain-Latin orthography needs
         # no phoneme round-trip, and such a table may assert no IPA at all.
-        if self.passthrough or self._to_proxy or self._from_proxy:
+        if self.passthrough or self._from_worldbet or self._both_worldbet:
             self._forward = None
+        elif target == WORLDBET:
+            if source == UNIVERSAL:
+                self._forward = G2P.from_rules(
+                    {"code": UNIVERSAL, "graphemes": forward}, output=STANDARD_IPA)
+            else:
+                self._forward = G2P(source, output=STANDARD_IPA)
         elif source in _VIRTUAL:
             self._forward = G2P.from_rules({"code": UNIVERSAL, "graphemes": forward})
         else:
             self._forward = G2P(source, output="ipa")
         # Reverse table: IPA -> target graphemes.
-        self._reverse = reverse if target in _VIRTUAL else reverse_table(target)
+        if self._from_worldbet:
+            self._reverse = (standard_reverse_table(target)
+                             if target not in _VIRTUAL else {})
+        elif self._to_worldbet or self._both_worldbet:
+            self._reverse = {}
+        else:
+            self._reverse = reverse if target in _VIRTUAL else reverse_table(target)
         self._universal_reverse = reverse
         # Source's own spelling per phoneme -> flag when a target differs, so a
         # converted phoneme that lands next to the same letter can be tripled.
         # Both are unused when passing through, and a plain-Latin language may
         # have no rule file to read them from.
-        if self.passthrough or source in _VIRTUAL:
+        if self.passthrough or source in _VIRTUAL or target == WORLDBET:
             self._source_spelling = {}
         else:
             self._source_spelling = reverse_table(source)
+
+    def _convert_to_worldbet(self, text: str, *, sep: str = "",
+                             lower: bool = True) -> str:
+        text = normalize_text(text, lower=lower)
+        unit_sep = sep or TOKEN_SEP
+        out: list = []
+        for tok in tokenize(text):
+            if not tok.is_word:
+                out.append(tok.text)
+                continue
+            units = self._forward.convert_word(
+                tok.text, sep=" ", lower=False).split(" ")
+            out.append(unit_sep.join(encode_unit(u) for u in units if u))
+        return "".join(out)
+
+    def _convert_from_worldbet(self, text: str) -> str:
+        out: list = []
+        pos = 0
+        pattern = token_cluster_pattern()
+        for m in pattern.finditer(text):
+            if m.start() > pos:
+                out.append(text[pos:m.start()])
+            cluster = m.group(0)
+            pieces = []
+            for token in cluster.split(TOKEN_SEP):
+                if not token:
+                    continue
+                ipa = decode_unit(token)
+                pieces.append(self._reverse.get(ipa, ipa))
+            out.append("".join(pieces))
+            pos = m.end()
+        if pos < len(text):
+            out.append(text[pos:])
+        return "".join(out)
 
     def convert(self, text: str, *, sep: str = "", lower: bool = True) -> str:
         """Convert a full text. Word boundaries (spacing and punctuation) are always
         preserved; `sep` joins the phoneme units *within* a word — so the default
         ``sep=""`` emits continuous text, while ``sep=" "`` prints every unit as a
-        separate token (the phoneme-sequence view)."""
+        separate token (the phoneme-sequence view).
+
+        For the ``worldbet`` target the default is canonical reversible tokens
+        separated by ``|`` inside each word; spaces and punctuation are preserved.
+        Decoding accepts that canonical ``|`` stream."""
+        if self._both_worldbet:
+            return text
+        if self._to_worldbet:
+            return self._convert_to_worldbet(text, sep=sep, lower=lower)
+        if self._from_worldbet:
+            return self._convert_from_worldbet(text)
         text = normalize_text(text, lower=lower)
         if self.passthrough:
             return _apply_fallback(strip_apostrophes(_drop_marks(text)))
-        if self._to_proxy:
-            return to_proxy(text)
-        if self._from_proxy:
-            return from_proxy(text)
         stored = None
         out: list = []
         for tok in tokenize(text):
-            # The English skip keeps a loanword legible in universal. A proxy
-            # alphabet cannot use it: converting can turn a native word into an
-            # English one, and the reverse pass would then skip the very token
-            # it had to convert. Treating loanwords as ordinary text is
-            # symmetric, so they still come back unchanged.
+            # The English skip keeps a loanword legible in universal.
             if not tok.is_word or (not stored and _is_english_word(tok.text)):
                 out.append(tok.text)
                 continue
@@ -800,13 +745,15 @@ class GraphemeConverter:
 
     def convert_word(self, word: str, *, sep: str = "", lower: bool = True) -> str:
         """Convert a single word (no tokenization)."""
+        if self._both_worldbet:
+            return word
+        if self._to_worldbet:
+            return self._convert_to_worldbet(word, sep=sep, lower=lower)
+        if self._from_worldbet:
+            return self._convert_from_worldbet(word)
         if self.passthrough:
             return _apply_fallback(
                 strip_apostrophes(_drop_marks(normalize_text(word, lower=lower))))
-        if self._to_proxy:
-            return to_proxy(normalize_text(word, lower=lower))
-        if self._from_proxy:
-            return from_proxy(normalize_text(word, lower=lower))
         if _is_english_word(word):
             return word
         word = normalize_text(word, lower=lower)
@@ -824,7 +771,7 @@ class GraphemeConverter:
         prev_g, prev_ipa, run_converted = None, None, False
         for ipa in units:
             g, converted = self._map(ipa)
-            alternatives = (_UNIVERSAL_VOWEL_ALTERNATIVES if self.target in _VIRTUAL
+            alternatives = (_UNIVERSAL_VOWEL_ALTERNATIVES if self.target == UNIVERSAL
                             else _VOWEL_ALTERNATIVES)
             if converted and len(g) >= 2 and len(set(g)) == 1 and g[0] in _VOWELS:
                 alt = alternatives.get(g[0], "u" if g[0] in "oɔ" else "i")
@@ -885,7 +832,7 @@ class GraphemeConverter:
         #    stripped the accent, which is exactly the character universal exists to
         #    remove. Retry on the base letter, keeping the mark off: the universal
         #    orthography does not write tone.
-        if g is None and self.target in _VIRTUAL:
+        if g is None and self.target == UNIVERSAL:
             base = _strip_combining(ipa)
             # A unit that is nothing but modifiers — a lone tone bar or ˤ emitted as
             # its own unit — writes as nothing, the same as the other phonemes the

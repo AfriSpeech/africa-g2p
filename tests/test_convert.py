@@ -379,18 +379,6 @@ def test_tie_bar_never_reaches_universal():
     assert _apply_fallback("t͜sa") == "tsa"
 
 
-def test_proxy_output_is_ascii_and_reversible():
-    """Proxy cannot fold a guillemet to a quote the way universal does -- it has
-    to give back what came in -- so it escapes anything outside ASCII."""
-    from africa_g2p import PROXY
-
-    for code, text in [("twi", "«ntsaa» a‑b 3!"), ("twi", "Onyankopɔn"),
-                       ("amh", "ወንጌል"), ("gaa", "ɛŋɔ")]:
-        p = convert_lang(text, code, PROXY)
-        assert all(ord(c) < 128 for c in p), f"{code}: {p!r} is not ASCII"
-        assert convert_lang(p, PROXY, code) == normalize_text(text)
-
-
 def test_no_mark_spells_its_own_unicode_name():
     """A mark with no phonetic value must not fall back on its own name.
 
@@ -420,3 +408,67 @@ def test_no_mark_spells_its_own_unicode_name():
     assert spell.get("َ") == "a"
     assert spell.get("ُ") == "u"
     assert spell.get("ِ") == "i"
+
+
+# --- g2p-standard and reversible WorldBet universal -------------------------
+
+def test_g2p_standard_mode_is_regularised_ipa():
+    from africa_g2p import G2P, STANDARD_IPA
+
+    std = G2P("twi", output=STANDARD_IPA).convert("Onyankopɔn", sep=" ")
+    assert std == "o ɲ a n k o p ɔ n"
+    # Existing ipa mode is untouched.
+    assert G2P("twi", output="ipa").convert("Onyankopɔn", sep=" ") == std
+
+
+def test_g2p_standard_normalises_ascii_g_and_untied_affricates():
+    from africa_g2p.standard import standardize_ipa
+
+    assert standardize_ipa("g") == "ɡ"
+    assert standardize_ipa("tʃ") == "t͡ʃ"
+    assert standardize_ipa("t͜ʃ") == "t͡ʃ"
+    assert standardize_ipa(standardize_ipa("t͡ʃa˥")) == standardize_ipa("t͡ʃa˥")
+
+
+def test_worldbet_universal_is_reversible():
+    from africa_g2p import WORLDBET
+
+    for code, text in [
+        ("twi", "Onyankopɔn"),
+        ("dyu", "kpako"),
+        ("twi", "dodoɔ"),
+        ("gaa", "tsɔ"),
+        ("twi", "hyɛɛ"),
+    ]:
+        wb = convert_lang(text, code, WORLDBET)
+        assert "|" in wb or wb.isalnum(), (code, wb)
+        assert all(ord(c) < 128 for c in wb), (code, wb)
+        # WorldBet -> language orthography is the reverse path.
+        back = convert_lang(wb, WORLDBET, code)
+        assert back == normalize_text(text).lower(), (code, text, wb, back)
+
+
+def test_worldbet_universal_preserves_word_boundaries_and_punctuation():
+    from africa_g2p import WORLDBET
+
+    wb = convert_lang("kpako, sogo!", "dyu", WORLDBET)
+    assert " " in wb and wb.endswith("!")
+    assert convert_lang(wb, WORLDBET, "dyu") == "kpako, sogo!"
+
+
+def test_worldbet_ipa_roundtrip_for_every_rule_value():
+    """Every IPA value in the 400 language charts survives the WorldBet encoding."""
+    import json
+    from pathlib import Path
+    from africa_g2p.normalizer import tie_affricates
+    from africa_g2p.standard import standardize_ipa
+    from africa_g2p.worldbet import decode_unit, encode_unit
+
+    root = Path(__file__).resolve().parent.parent
+    for f in (root / "src/africa_g2p/languages").glob("*.json"):
+        rules = json.loads(f.read_text(encoding="utf-8"))
+        for ipa in (rules.get("graphemes") or {}).values():
+            if not isinstance(ipa, str) or not ipa:
+                continue
+            std = standardize_ipa(tie_affricates(ipa))
+            assert decode_unit(encode_unit(std)) == std, (f.stem, ipa, std)

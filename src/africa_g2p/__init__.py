@@ -2,13 +2,14 @@
 from .codeswitch import (convert_codeswitch, load_codeswitch_dict,
                          load_merged_lexicons, load_host_vocab,
                          spell_initialism, ALPHABET_IPA, FRANCOPHONE_LANGS)
-from .convert import (GraphemeConverter, UNIVERSAL, PROXY, convert_lang,
+from .convert import (GraphemeConverter, UNIVERSAL, WORLDBET, convert_lang,
                       convert_to_ipa, from_ipa, roundtrip,
-                      universal_fallback, to_proxy, from_proxy)
+                      universal_fallback)
 from .fallback import fold_unaccented
 from .english import ENGLISH_CODES, EnglishG2P, EspeakUnavailable
 from .g2p import G2P, g2p
 from .pipeline import AfricaPipeline
+from .standard import STANDARD_IPA
 from .loader import available_languages, registry, LanguageNotFoundError
 
 # Single-sourced from the installed package metadata so it cannot drift from
@@ -20,7 +21,7 @@ try:  # pragma: no cover - trivial
 
     __version__ = _pkg_version("africa-g2p")
 except Exception:  # not installed (running from a source checkout)
-    __version__ = "0.2.0"
+    __version__ = "0.5.0"
 
 __all__ = [
     "AfricaPipeline",
@@ -32,11 +33,10 @@ __all__ = [
     "convert_lang",
     "convert_to_ipa",
     "UNIVERSAL",
-    "PROXY",
+    "WORLDBET",
+    "STANDARD_IPA",
     "universal_fallback",
     "fold_unaccented",
-    "to_proxy",
-    "from_proxy",
     "EnglishG2P",
     "EspeakUnavailable",
     "ENGLISH_CODES",

@@ -24,6 +24,8 @@ Requires the optional dependency::
 from __future__ import annotations
 
 from functools import lru_cache
+
+from .standard import STANDARD_IPA, standardize_ipa
 from typing import List
 
 ENGLISH_CODES = {"eng", "en", "eng-us", "eng-gb"}
@@ -77,19 +79,25 @@ class EnglishG2P:
     """
 
     def __init__(self, code: str = "eng", *, output: str = "ipa") -> None:
-        if output != "ipa":
-            raise ValueError("English supports IPA output only; there is no rule table "
-                             "to fall back on for native-orthography units")
+        if output not in ("ipa", STANDARD_IPA):
+            raise ValueError("English supports IPA and g2p-standard output only; there is "
+                             "no rule table to fall back on for native-orthography units")
         self.code = code
         self.output = output
         self.voice = _VOICE.get(code, "en-gb")
 
     def convert(self, text: str, *, sep: str = "", lower: bool = True) -> str:
-        return sep.join(self.phonemes(text)) if sep else self._raw(text)
+        if sep:
+            return sep.join(self.phonemes(text, lower=lower))
+        raw = self._raw(text)
+        return standardize_ipa(raw) if self.output == STANDARD_IPA else raw
 
     def phonemes(self, text: str, *, lower: bool = True) -> List[str]:
         """Phoneme units. Multi-character units (t͡ʃ, aɪ, oʊ, uː) are kept whole."""
-        return _segment(self._raw(text))
+        units = _segment(self._raw(text))
+        if self.output == STANDARD_IPA:
+            units = [standardize_ipa(u) for u in units]
+        return units
 
     def _raw(self, text: str) -> str:
         if not text or not text.strip():

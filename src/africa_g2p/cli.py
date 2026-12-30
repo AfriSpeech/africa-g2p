@@ -26,6 +26,9 @@ def main(argv=None) -> int:
     parser.add_argument("--ipa", action="store_true",
                         help="print IPA via the universal pipeline "
                              "(graphemes -> universal -> IPA, the g2u2p route)")
+    parser.add_argument("--g2p-standard", action="store_true",
+                        help="print regularised IPA (the basis of the reversible "
+                             "WorldBet universal mode)")
     parser.add_argument("--list", action="store_true", help="list available languages")
     args = parser.parse_args(argv)
 
@@ -39,6 +42,14 @@ def main(argv=None) -> int:
     text = args.text if args.text is not None else sys.stdin.read()
     if args.ipa:
         print(convert_to_ipa(text, args.lang, sep=args.sep or " "))
+        return 0
+    if args.g2p_standard:
+        try:
+            g = G2P(args.lang, output="g2p-standard")
+        except LanguageNotFoundError as e:
+            print(e, file=sys.stderr)
+            return 1
+        print(g.convert(text, sep=args.sep or " "))
         return 0
     if args.to:
         try:
