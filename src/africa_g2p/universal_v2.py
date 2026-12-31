@@ -25,6 +25,26 @@ _LANG_DIR = Path(__file__).resolve().parent / "languages"
 # non-ASCII Latin single-codepoint letters, grouped by their NFD base
 _ALLOWED_POOL_FILE = _DATA / "universal_v2_gemma_pool.json"
 
+# Extra single-token glyphs whose visual base is not their NFD base.
+_SPECIAL_BASE = {
+    "ƅ": "b", "ɓ": "b", "ʙ": "b", "ß": "b", "ḅ": "b", "ｂ": "b",
+    "ｖ": "v", "ʋ": "v", "ʌ": "v", "ⱱ": "v", "ṽ": "v", "ᴠ": "v",
+    "ｑ": "q",
+}
+_VISUAL_CANDIDATES = {
+    "b": ["ƅ", "ɓ", "ʙ", "ß", "ḅ", "ｂ"],
+    "v": ["ｖ", "ʋ", "ʌ", "ⱱ", "ṽ", "ᴠ"],
+    "q": ["ｑ"],
+}
+_VISUAL_OVERRIDE = {
+    "b": "ƅ", "v": "ｖ", "q": "ｑ", "ð": "ḏ",
+    "ᵝ": "ß", "ḅ": "ｂ", "ṽ": "ᴠ",
+    "̥": "°", "̊": "˚",
+    "̀": "ˋ", "̂": "ˆ", "̃": "˜", "̆": "˘", "̈": "¨",
+    "̤": "˝", "͈": "‖", "̠": "－", "̟": "＋",
+    "̪": "⁀", "̯": "ˬ", "̵": "Ø",
+}
+
 
 def _candidate_chars():
     if _ALLOWED_POOL_FILE.exists():
@@ -53,12 +73,13 @@ def _candidate_chars():
 
 def _build_pool():
     pool = {}
+    allowed = set(_candidate_chars())
     special = {"ƒ": "f"}
-    for ch in _candidate_chars():
+    for ch in allowed:
         dec = unicodedata.normalize("NFD", ch)
         if not dec:
             continue
-        base = special.get(ch) or dec[0].lower()
+        base = special.get(ch) or _SPECIAL_BASE.get(ch) or dec[0].lower()
         if base not in "abcdefghijklmnopqrstuvwxyz":
             continue
         pool.setdefault(base, []).append(ch)
@@ -130,47 +151,74 @@ def _composite_counts():
 @lru_cache(maxsize=1)
 def _codebook():
     counts = _all_ipa_chars()
+    allowed_list = _candidate_chars()
+    allowed = set(allowed_list)
     pool = _build_pool()
     used = set()
     ipa_to_glyph: Dict[str, str] = {}
     glyph_to_ipa: Dict[str, str] = {}
-    all_candidates = [(b, c) for b in sorted(pool) for c in pool[b]]
+
+    def assign(ipa: str, glyph: str):
+        used.add(glyph)
+        ipa_to_glyph[ipa] = glyph
+        glyph_to_ipa[glyph] = ipa
+
+    def base_candidates(base):
+        out = []
+        seen = set()
+        for ch in _VISUAL_CANDIDATES.get(base, []) + pool.get(base, []):
+            if ch in allowed and ch not in seen:
+                seen.add(ch)
+                out.append(ch)
+        return out
 
     def take_any():
         # Consume from the largest remaining base pool first so scarce vowel
         # pools are preserved for vowel phonemes and vowel+diacritic composites.
         choices = []
         for b in sorted(pool):
-            for c in pool[b]:
-                if c not in used:
-                    choices.append((b, c))
+            for ch in pool[b]:
+                if ch in allowed and ch not in used:
+                    choices.append((b, ch))
         if not choices:
-            raise RuntimeError("UNIVERSAL_V2 Latin glyph pool exhausted")
+            for ch in allowed_list:
+                if ch not in used:
+                    return None, ch
+            raise RuntimeError("UNIVERSAL_V2 glyph pool exhausted")
         counts_by_base = {}
-        for b, c in choices:
+        for b, ch in choices:
             counts_by_base[b] = counts_by_base.get(b, 0) + 1
         best_b = max(counts_by_base, key=lambda b: (counts_by_base[b], -ord(b)))
-        for b, c in choices:
+        for b, ch in choices:
             if b == best_b:
-                return b, c
+                return b, ch
         return choices[0]
 
-    # 1) base IPA-character glyphs
+    # 1) exact IPA symbol itself whenever it is tokenizer-friendly and non-ASCII
     for ch in sorted(counts, key=lambda c: (-counts[c], ord(c))):
-        base = _base_hint(ch)
-        c = None
-        if base and pool.get(base):
-            for x in pool[base]:
-                if x not in used:
-                    c = x
-                    break
-        if c is None:
-            _, c = take_any()
-        used.add(c)
-        ipa_to_glyph[ch] = c
-        glyph_to_ipa[c] = ch
+        if len(ch) == 1 and ord(ch) >= 128 and ch in allowed and ch not in used:
+            assign(ch, ch)
 
-    # 2) common base+combining-mark composites -> one glyph
+    # 2) remaining IPA characters: prefer manual visual overrides, then same-base glyphs
+    for ch in sorted(counts, key=lambda c: (-counts[c], ord(c))):
+        if ch in ipa_to_glyph:
+            continue
+        glyph = None
+        override = _VISUAL_OVERRIDE.get(ch)
+        if override and override in allowed and override not in used:
+            glyph = override
+        if glyph is None:
+            base = _base_hint(ch)
+            if base:
+                for cand in base_candidates(base):
+                    if cand not in used:
+                        glyph = cand
+                        break
+        if glyph is None:
+            _, glyph = take_any()
+        assign(ch, glyph)
+
+    # 3) common base+combining-mark composites -> one glyph
     combo_counts = _composite_counts()
     selected = []
     for key in sorted(combo_counts, key=lambda x: (-combo_counts[x], x)):
@@ -185,26 +233,33 @@ def _codebook():
     comp_to_glyph: Dict[str, str] = {}
     for seq in selected:
         base = _base_hint(seq[0])
-        if not base or not pool.get(base):
+        if not base:
             continue
-        c = None
-        for x in pool[base]:
-            if x not in used:
-                c = x
+        glyph = None
+        for cand in base_candidates(base):
+            if cand not in used:
+                glyph = cand
                 break
-        if c is None:
-            # No visually related glyph left in this base pool: keep the composite
-            # as its base glyph + modifier glyph instead of borrowing an unrelated letter.
+        if glyph is None:
             continue
-        used.add(c)
-        comp_to_glyph[seq] = c
-        glyph_to_ipa[c] = seq
+        used.add(glyph)
+        comp_to_glyph[seq] = glyph
+        glyph_to_ipa[glyph] = seq
 
-    # 3) reserve remaining glyphs for language-specific homophone markers
-    remaining = [c for b in sorted(pool) for c in pool[b] if c not in used]
+    # 4) reserve remaining glyphs for language-specific homophone markers
+    remaining = []
+    seen = set()
+    for b in sorted(pool):
+        for ch in pool[b]:
+            if ch in allowed and ch not in used and ch not in seen:
+                seen.add(ch); remaining.append(ch)
+    for ch in allowed_list:
+        if ch not in used and ch not in seen:
+            seen.add(ch); remaining.append(ch)
     markers = remaining[:16]
+    if len(markers) < 16:
+        raise RuntimeError(f"UNIVERSAL_V2 marker pool too small: {len(markers)}")
     return ipa_to_glyph, comp_to_glyph, glyph_to_ipa, markers
-
 
 def codebook():
     return _codebook()[0]
