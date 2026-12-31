@@ -2,7 +2,7 @@
 from .codeswitch import (convert_codeswitch, load_codeswitch_dict,
                          load_merged_lexicons, load_host_vocab,
                          spell_initialism, ALPHABET_IPA, FRANCOPHONE_LANGS)
-from .convert import (GraphemeConverter, UNIVERSAL, WORLDBET, convert_lang,
+from .convert import (GraphemeConverter, UNIVERSAL, UNIVERSAL_V2, WORLDBET, convert_lang,
                       convert_to_ipa, from_ipa, roundtrip,
                       universal_fallback)
 from .fallback import fold_unaccented
@@ -21,7 +21,7 @@ try:  # pragma: no cover - trivial
 
     __version__ = _pkg_version("africa-g2p")
 except Exception:  # not installed (running from a source checkout)
-    __version__ = "0.5.0"
+    __version__ = "0.6.0"
 
 __all__ = [
     "AfricaPipeline",
@@ -33,6 +33,7 @@ __all__ = [
     "convert_lang",
     "convert_to_ipa",
     "UNIVERSAL",
+    "UNIVERSAL_V2",
     "WORLDBET",
     "STANDARD_IPA",
     "universal_fallback",

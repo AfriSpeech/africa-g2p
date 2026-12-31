@@ -262,6 +262,25 @@ Pick `universal` for the existing lossy majority-grapheme column, and `worldbet`
 universal interchange format. All existing training and inference code remains on the original
 `universal` mode.
 
+### Reversible tokenizer-friendly universal (`UNIVERSAL_V2`)
+
+`UNIVERSAL_V2` (`"universal-v2"`) is a lossless, language-conditioned universal spelling. Every
+standardised IPA character has a unique visually related Latin glyph; common base + combining-mark
+units are composed into one glyph; and homophonous native graphemes in a language receive reserved
+variant glyphs so the exact source spelling survives the round trip. All glyphs come from a
+Gemma-tokenizer-friendly pool (single token standalone and mid-word).
+
+Encoding and decoding both require the language explicitly:
+
+```python
+from africa_g2p import UNIVERSAL_V2, convert_lang
+
+v2 = convert_lang("Onyankopɔn", "twi", UNIVERSAL_V2)
+back = convert_lang(v2, UNIVERSAL_V2, "twi")  # 'onyankopɔn'
+```
+
+Decoding with a different language raises instead of silently producing a wrong/lossy spelling.
+
 `PROXY` has been removed; the new `worldbet` mode replaces it for reversible ASCII interchange.
 
 Non-Latin scripts are romanised with [uroman](https://github.com/isi-nlp/uroman) rather than

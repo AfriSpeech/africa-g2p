@@ -30,6 +30,7 @@ from .loader import load_rules, LanguageNotFoundError
 from .normalizer import normalize_text, tie_affricates, tokenize
 from .standard import STANDARD_IPA, standardize_ipa
 from .worldbet import TOKEN_SEP, decode_unit, encode_unit, token_cluster_pattern
+from .universal_v2 import encode_universal_v2, decode_universal_v2
 
 _DATA = Path(__file__).resolve().parent / "data"
 _FALLBACK_FILE = _DATA / "universal_fallback.json"
@@ -45,7 +46,10 @@ UNIVERSAL = "universal"
 # WorldBet, and back).
 WORLDBET = "worldbet"
 
-_VIRTUAL = (UNIVERSAL, WORLDBET)
+# Reversible, language-specific universal alphabet (see universal_v2.py).
+UNIVERSAL_V2 = "universal-v2"
+
+_VIRTUAL = (UNIVERSAL, WORLDBET, UNIVERSAL_V2)
 
 _universal_forward: Dict[str, str] = {}
 _universal_reverse: Dict[str, str] = {}
@@ -618,10 +622,21 @@ class GraphemeConverter:
                     like /tɕ/, /kʰ/ like /k/. Exact target readings always win when the
                     target does mark aspiration. Default True.
         """
-        forward, reverse = _universal_tables()
         self.source = source
         self.target = target
         self.relax_aspiration = relax_aspiration
+        self._v2_encode = target == UNIVERSAL_V2 and source != UNIVERSAL_V2
+        self._v2_decode = source == UNIVERSAL_V2 and target != UNIVERSAL_V2
+        self._v2_both = source == UNIVERSAL_V2 and target == UNIVERSAL_V2
+        if self._v2_encode or self._v2_decode or self._v2_both:
+            self.passthrough = False
+            self._to_worldbet = self._from_worldbet = self._both_worldbet = False
+            self._forward = None
+            self._reverse = {}
+            self._universal_reverse = {}
+            self._source_spelling = {}
+            return
+        forward, reverse = _universal_tables()
         # A plain-Latin orthography already writes the universal graphemes.
         self.passthrough = (target == UNIVERSAL and source != UNIVERSAL
                             and is_plain_latin_language(source))
@@ -706,6 +721,12 @@ class GraphemeConverter:
         For the ``worldbet`` target the default is canonical reversible tokens
         separated by ``|`` inside each word; spaces and punctuation are preserved.
         Decoding accepts that canonical ``|`` stream."""
+        if self._v2_both:
+            return text
+        if self._v2_encode:
+            return encode_universal_v2(text, self.source, lower=lower)
+        if self._v2_decode:
+            return decode_universal_v2(text, self.target)
         if self._both_worldbet:
             return text
         if self._to_worldbet:
@@ -745,6 +766,12 @@ class GraphemeConverter:
 
     def convert_word(self, word: str, *, sep: str = "", lower: bool = True) -> str:
         """Convert a single word (no tokenization)."""
+        if self._v2_both:
+            return word
+        if self._v2_encode:
+            return encode_universal_v2(word, self.source, lower=lower)
+        if self._v2_decode:
+            return decode_universal_v2(word, self.target)
         if self._both_worldbet:
             return word
         if self._to_worldbet:
