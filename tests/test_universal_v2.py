@@ -4,7 +4,7 @@ from pathlib import Path
 import africa_g2p
 from africa_g2p import UNIVERSAL_V2, convert_lang
 from africa_g2p.loader import load_rules
-from africa_g2p.universal_v2 import codebook, composite_glyphs, marker_glyphs, encode_universal_v2, decode_universal_v2
+from africa_g2p.universal_v2 import codebook, composite_glyphs, marker_glyphs, encode_universal_v2, decode_universal_v2, language_fallback_kind
 
 
 def _norm(s):
@@ -69,3 +69,17 @@ def test_universal_v2_uses_tokenizer_friendly_pool():
         allowed = set(json.loads(pool_file.read_text(encoding="utf-8"))["glyphs"])
         used = set(codebook().values()) | set(composite_glyphs().values()) | set(marker_glyphs())
         assert used <= allowed
+
+
+def test_universal_v2_generic_fallback_for_missing_rule_languages():
+    cases = [
+        ("swc", "Habari yako, hujambo?"),
+        ("wal", "Ta naa giyo?"),
+        ("crs", "Bonzour, comment ou ye?"),
+    ]
+    assert language_fallback_kind("swc") == "alias:swh"
+    assert language_fallback_kind("wal") == "generic_latin"
+    assert language_fallback_kind("crs") == "generic_latin"
+    for lang, text in cases:
+        v2 = convert_lang(text, lang, UNIVERSAL_V2)
+        assert convert_lang(v2, UNIVERSAL_V2, lang) == _norm(text)
