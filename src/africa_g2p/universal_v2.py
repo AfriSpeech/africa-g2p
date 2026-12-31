@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Dict, Tuple
 
 from .loader import load_rules
+from .fallback import FALLBACK_IPA
 from .normalizer import normalize_text, tie_affricates
 from .standard import standardize_ipa
 from .worldbet import _BASE as _WB_BASE
@@ -238,8 +239,58 @@ def _encode_ipa_chars(ipa: str) -> str:
     return "".join(out)
 
 
+
+# Related-language fallbacks where the orthographies are close enough to reuse.
+_FALLBACK_ALIASES = {
+    "swc": "swh",   # Congo Swahili -> Swahili
+}
+
+
+def _generic_latin_graphemes():
+    chars = set("abcdefghijklmnopqrstuvwxyz")
+    chars.update(ch for ch in _candidate_chars() if ch.isalpha())
+    out = {}
+    for ch in sorted(chars):
+        dec = unicodedata.normalize("NFD", ch)
+        base = (dec[0].lower() if dec else ch)
+        ipa = FALLBACK_IPA.get(ch) or FALLBACK_IPA.get(base) or base
+        out[ch] = ipa
+    return out
+
+
+def _rules_for_language(lang: str):
+    """Return (rules, fallback_kind). Uses aliases first, then a generic Latin table."""
+    try:
+        return load_rules(lang), "native"
+    except Exception:
+        pass
+    alias = _FALLBACK_ALIASES.get(lang)
+    alias_rules = None
+    if alias:
+        try:
+            alias_rules = load_rules(alias)
+        except Exception:
+            alias_rules = None
+    generic = _generic_latin_graphemes()
+    if alias_rules is not None:
+        g = dict(generic)
+        g.update(alias_rules.get("graphemes") or {})
+        rules = dict(alias_rules)
+        rules["graphemes"] = g
+        return rules, f"alias:{alias}"
+    return {"code": lang, "graphemes": generic, "diacritics": {}}, "generic_latin"
+
+
+def language_fallback_kind(lang: str):
+    try:
+        load_rules(lang)
+        return "native"
+    except Exception:
+        return "alias:" + _FALLBACK_ALIASES[lang] if lang in _FALLBACK_ALIASES else "generic_latin"
+
+
 def _language_table(lang: str):
-    rules = load_rules(lang)
+    rules, _fallback_kind = _rules_for_language(lang)
     graphemes = rules.get("graphemes") or {}
     diacritics = rules.get("diacritics") or {}
     entries = {}
