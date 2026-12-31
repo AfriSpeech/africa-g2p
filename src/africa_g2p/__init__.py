@@ -21,7 +21,7 @@ try:  # pragma: no cover - trivial
 
     __version__ = _pkg_version("africa-g2p")
 except Exception:  # not installed (running from a source checkout)
-    __version__ = "0.6.1"
+    __version__ = "0.6.2"
 
 __all__ = [
     "AfricaPipeline",

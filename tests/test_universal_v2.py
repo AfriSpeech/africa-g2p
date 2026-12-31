@@ -83,3 +83,20 @@ def test_universal_v2_generic_fallback_for_missing_rule_languages():
     for lang, text in cases:
         v2 = convert_lang(text, lang, UNIVERSAL_V2)
         assert convert_lang(v2, UNIVERSAL_V2, lang) == _norm(text)
+
+
+def test_universal_v2_letter_glyphs_are_visually_related():
+    from africa_g2p.universal_v2 import _base_hint, _VISUAL_OVERRIDE
+    cb = codebook()
+    allowed_special = set(_VISUAL_OVERRIDE.values()) | {"ƒ"}
+    for ipa, glyph in cb.items():
+        if glyph == ipa:
+            continue
+        if unicodedata.category(ipa)[0] != "L":
+            continue
+        if glyph in allowed_special:
+            continue
+        base = _base_hint(ipa)
+        if base:
+            glyph_base = unicodedata.normalize("NFD", glyph)[0].lower()
+            assert glyph_base == base, (ipa, glyph, base, glyph_base)
